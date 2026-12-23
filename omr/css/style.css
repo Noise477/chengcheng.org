@@ -1,0 +1,210 @@
+/* Original OmrProcessor layout, including the centred 624 × 888 sheet frame. */
+body {
+   font-family: Arial, sans-serif;
+   margin: 10px auto;
+   text-align: center;
+   background: white;
+   color: black;
+}
+
+[hidden] { display: none !important; }
+
+h1 { margin-bottom: 10px; }
+
+.container {
+   max-width: 900px;
+   margin: 20px auto;
+   padding: 10px;
+   text-align: center;
+}
+
+button {
+   padding: 5px 10px;
+   background: #007bff;
+   color: #fff;
+   border: none;
+   cursor: pointer;
+}
+
+button:disabled { cursor: default; }
+button:hover:not(:disabled, .link) { background: #0069d9; }
+button:focus-visible, input:focus-visible { outline: 2px solid #0056b3; outline-offset: 2px; }
+
+#loader {
+   width: 50px;
+   height: 50px;
+   margin: 0 auto;
+}
+
+#progress { vertical-align: middle; margin-right: 10px; }
+#pdfUpload.drag { outline: 2px dashed #007bff; outline-offset: 5px; }
+input[type="file"] { max-width: 100%; }
+fieldset { min-width: 0; }
+
+#verifyCurrentSection {
+   border: 1px solid #0d0d0d;
+   padding: 10px;
+   margin-bottom: 10px;
+}
+
+.upload-section {
+   border: 1px solid #ccc;
+   padding: 10px;
+   margin-bottom: 10px;
+   overflow: auto;
+   width: 100%;
+   box-sizing: border-box;
+}
+
+.downloadButton { margin: 5px auto; }
+
+.progress-navigation {
+   display: flex;
+   flex-direction: column;
+   align-items: center;
+   justify-content: center;
+   margin: 10px auto;
+   gap: 10px;
+}
+
+#progressBar {
+   margin: 10px auto;
+   font-weight: bold;
+}
+
+#page {
+   width: 55px;
+   font-weight: bold;
+   text-align: center;
+}
+
+.main-layout { position: relative; }
+
+.view-container {
+   border: 1px solid #ccc;
+   padding: 10px;
+   margin-bottom: 10px;
+   display: flex;
+   align-items: center;
+   justify-content: center;
+   width: 100%;
+   box-sizing: border-box;
+   position: relative;
+}
+
+.left-nav-group, .right-nav-group {
+   display: flex;
+   flex-direction: column;
+   gap: 15px;
+}
+
+.view-container button:disabled { visibility: hidden; }
+
+.image-frame {
+   width: 624px;
+   min-width: 0;
+   margin: 0 10px;
+   padding-bottom: 76px;
+}
+
+/* Original object-fit left 76px above and below the 624 × 736 scan.
+   The canvas and JPG now share the same box at all zoom levels. */
+#sheetInfo { min-height: 76px; overflow-wrap: anywhere; }
+#studentIdCheck, #studentIdCheck .link, #issues, .error { color: red; font-weight: bold; }
+.sheetScroll { overflow: auto; }
+#paper { position: relative; width: 100%; aspect-ratio: 1560 / 1840; }
+#paper.large { width: 1200px; }
+.sheetScroll:has(.large:not([hidden])) { max-height: 736px; }
+#image, #marks {
+   position: absolute;
+   top: 0;
+   left: 0;
+   width: 100%;
+   height: 100%;
+}
+
+#marks { cursor: crosshair; touch-action: manipulation; }
+#missing { display: grid; place-items: center; box-sizing: border-box; aspect-ratio: 1560 / 1840; border: 1px solid red; color: red; padding: 8px; overflow-wrap: anywhere; }
+
+.warning {
+   display: inline-block;
+   position: relative;
+   top: -300px;
+   color: red;
+   font-size: 40px;
+}
+
+/* Reserve space for both signs to keep the scan centred while editing. */
+.warning[hidden] { display: inline-block !important; visibility: hidden; }
+
+#lookup {
+   position: absolute;
+   left: calc(100% + 20px);
+   top: 0;
+   width: 184px;
+   display: flex;
+   flex-direction: column;
+   gap: 10px;
+   align-items: center;
+}
+
+#search {
+   width: 100%;
+   padding: 5px;
+   border: 1px solid #ccc;
+   border-radius: 3px;
+}
+
+#matches { max-height: 330px; overflow-y: auto; width: 100%; }
+#matches button { background: transparent; color: black; width: 100%; font-size: 15px; overflow-wrap: anywhere; }
+#matches button:hover { background: #edf4ff; }
+#flags button { margin: 3px; }
+#flags button[aria-current] { outline: 2px solid black; }
+#problem_questions { overflow-wrap: anywhere; }
+#notice, #busyName, #fileName, #saveInfo { overflow-wrap: anywhere; }
+#notice { max-width: 900px; margin: 10px auto; color: #b00000; }
+#saveInfo, .tools, #batchDetails, .footer-links { font-size: 14px; }
+.tools, .footer-links { line-height: 1.9; }
+#batchDetails, .tools { margin-top: 10px; }
+summary { cursor: pointer; }
+
+.link {
+   background: none;
+   color: #005ec4;
+   font: inherit;
+   text-decoration: underline;
+   padding: 0;
+   margin: 0 6px;
+   overflow-wrap: anywhere;
+}
+
+.link:disabled { color: #666; text-decoration: none; }
+#scanZip { font-weight: bold; }
+dialog { width: min(520px, 85%); text-align: left; border: 1px solid #888; }
+dialog::backdrop { background: rgba(0, 0, 0, .25); }
+dialog .close { float: right; }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (max-width: 1330px) {
+   #lookup { position: static; margin: 10px auto; width: min(100%, 320px); }
+}
+
+@media (max-width: 806px) {
+   .warning { position: absolute; top: 5px; font-size: 24px; }
+   #studentIDSign { left: 8px; }
+   #scriptVersionSign { right: 8px; }
+   .image-frame { padding-bottom: 24px; margin: 0 4px; }
+   #sheetInfo { min-height: 50px; padding-bottom: 6px; }
+   .view-container { padding: 6px; }
+   #verification { font-size: 14px; }
+   #omr-reader:has(+ #review:not([hidden])) { display: none; }
+   .sheetScroll:has(.large:not([hidden])) { max-height: 70vh; }
+   .left-nav-group, .right-nav-group { gap: 24px; }
+   .left-nav-group button, .right-nav-group button { min-height: 35px; }
+   input[type="file"] { margin-block: 5px; }
+}
+
+@media (max-width: 380px) {
+   #pdf { max-width: calc(100% - 85px); }
+   h1 { font-size: 28px; }
+}

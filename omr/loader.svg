@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50 50">
+  <g fill="#007bff">
+    <circle cx="25" cy="6" r="4"/>
+    <circle cx="38.4" cy="11.6" r="3.8" opacity=".9"/>
+    <circle cx="44" cy="25" r="3.6" opacity=".8"/>
+    <circle cx="38.4" cy="38.4" r="3.4" opacity=".7"/>
+    <circle cx="25" cy="44" r="3.2" opacity=".6"/>
+    <circle cx="11.6" cy="38.4" r="3" opacity=".5"/>
+    <circle cx="6" cy="25" r="2.8" opacity=".4"/>
+    <circle cx="11.6" cy="11.6" r="2.6" opacity=".3"/>
+    <animateTransform attributeName="transform" type="rotate" from="360 25 25" to="0 25 25" dur="0.86s" repeatCount="indefinite"/>
+  </g>
+</svg>
