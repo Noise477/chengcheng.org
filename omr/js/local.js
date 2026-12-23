@@ -3,6 +3,12 @@
 // The zip implementation is fflate (MIT). See licenses.txt.
 (() => {
   function runWorker() {
+    let url
+    function childURL() {
+      return url ??= URL.createObjectURL(new Blob(
+        ['(',runWorker.toString(),')()'], { type:'text/javascript' }
+      ))
+    }
     function craftInvokerFunction(humanName,argTypes,classType,invoke,fn,isAsync) {
   if (isAsync) throw new Error('Async OpenCV bindings are unsupported.')
   const method = argTypes[1] !== null && classType !== null
@@ -65,9 +71,9 @@ var __export = (target, all) => {
 // js/engines.js
 var engines_exports = {};
 __export(engines_exports, {
-  PDFiumLibrary: () => PDFiumLibrary,
   cv: () => cv,
-  wasmBinary: () => wasmBinary
+  initOpenCV: () => initOpenCV,
+  loadEngines: () => loadEngines
 });
 async function download(path, integrity) {
   for (const base of sources) {
@@ -84,9 +90,12 @@ async function download(path, integrity) {
   }
   throw new Error("Cannot load or verify " + path.split("/").pop() + ". Check access to cdn.jsdelivr.net or unpkg.com, then click Process again.");
 }
-async function importVerified(bytes, commonJS = false) {
+function verifiedScript(bytes, commonJS = false) {
   const parts = commonJS ? ["const module = { exports: {} };\n", bytes, "\nexport default module.exports;"] : [bytes];
-  const url = URL.createObjectURL(new Blob(parts, { type: "text/javascript" }));
+  return new Blob(parts, { type: "text/javascript" });
+}
+async function importScript(script) {
+  const url = URL.createObjectURL(script);
   try {
     return await import(url);
   } finally {
@@ -98,30 +107,35 @@ async function loadOpenCV() {
     opencv + "opencv.js",
     "sha384-oavEdO4ZHMHZLyB8LRX8Vmsn9BuESS2RmefVDvsZOcvAlEtuRiiUj4CZGMEL1fPU"
   );
-  return (await importVerified(adaptBindings(js), true)).default;
+  return verifiedScript(adaptBindings(js), true);
 }
 async function loadPDFium() {
   const js = await download(
     pdfium + "index.esm.browser.js",
     "sha384-kIDTE3TQgq9IZbOQuLiQ+1IQDKTI/pE/5CHUbvVNDJHqySIVIRf60L5Njq3FTm5B"
   );
-  return (await importVerified(js)).PDFiumLibrary;
+  return (await importScript(verifiedScript(js))).PDFiumLibrary;
 }
-var sources, opencv, pdfium, cv, PDFiumLibrary, binary, wasmBinary;
+async function initOpenCV(script) {
+  cv = await (await importScript(script)).default;
+}
+async function loadEngines() {
+  const [openCV, PDFiumLibrary, binary] = await Promise.all([
+    loadOpenCV(),
+    loadPDFium(),
+    download(
+      pdfium + "pdfium.wasm",
+      "sha384-7rXNLLa7n9b0EkaUUi88weHakRWieDETcDFHIDi3Jzt92zrudI31HoaSeZzGamuj"
+    )
+  ]);
+  return { openCV, PDFiumLibrary, wasmBinary: new Uint8Array(binary) };
+}
+var sources, opencv, pdfium, cv;
 var init_engines = __esm({
-  async "js/engines.js"() {
+  "js/engines.js"() {
     sources = ["https://cdn.jsdelivr.net/npm/", "https://unpkg.com/"];
     opencv = "@techstark/opencv-js@4.11.0-release.1/dist/";
     pdfium = "@hyzyla/pdfium@3.0.1/dist/";
-    [cv, PDFiumLibrary, binary] = await Promise.all([
-      loadOpenCV(),
-      loadPDFium(),
-      download(
-        pdfium + "pdfium.wasm",
-        "sha384-7rXNLLa7n9b0EkaUUi88weHakRWieDETcDFHIDi3Jzt92zrudI31HoaSeZzGamuj"
-      )
-    ]);
-    wasmBinary = new Uint8Array(binary);
   }
 });
 
@@ -439,8 +453,8 @@ function recognize(raster) {
 }
 var NO_CORNERS, NO_GRID, width, height, outputFrame;
 var init_recognize = __esm({
-  async "js/recognize.js"() {
-    await init_engines();
+  "js/recognize.js"() {
+    init_engines();
     init_grid();
     init_registration();
     init_marks();
@@ -458,13 +472,13 @@ __export(scan_exports, {
   LIMIT: () => LIMIT,
   scanPdf: () => scanPdf
 });
-async function readPage(page, progress) {
+async function readPage(page, read, progress) {
   let issue = NO_CORNERS;
   for (const [i2, scale] of SCALES.entries()) {
-    progress(i2 + 1);
+    if (i2) progress(i2 + 1);
     try {
-      const result = await recognize(renderPage(page, scale));
-      if (result.sheet) return result;
+      const result = await read(() => renderPage(page, scale));
+      if (result.sheet || result.encodingError) return result;
       issue = result.issue;
     } catch (e) {
       issue = "System processing exception: " + String(e.message || e).replace(/[\r\n]+/g, " ").slice(0, 220);
@@ -472,35 +486,43 @@ async function readPage(page, progress) {
   }
   return { issue };
 }
-async function scanPdf(bytes, { wasmBinary: wasmBinary2, encode: encode2, progress = () => {
-}, signal }) {
+async function scanPdf(bytes, { PDFiumLibrary, wasmBinary, openReaders, progress }) {
   if (!bytes.length || bytes.length > LIMIT) throw new Error("Choose a non-empty PDF up to 500 MB.");
-  const library = await PDFiumLibrary.init({ wasmBinary: wasmBinary2 });
+  const library = await PDFiumLibrary.init({ wasmBinary });
   let doc;
   try {
     doc = await library.loadDocument(bytes);
     const total = doc.getPageCount();
     if (!total || total > 65534) throw new Error("PDF must contain 1 to 65,534 pages.");
     const sheets = [], images = [], grids = [];
-    for (let i2 = 0; i2 < total; i2++) {
-      signal?.throwIfAborted();
+    progress({ index: 0, total });
+    const readers = await openReaders(total);
+    let next = 0, completed = 0;
+    async function scan(i2, read) {
       let page;
       try {
         page = doc.getPage(i2);
-        const result = await readPage(page, (attempt) => progress({ index: i2, total, attempt }));
-        if (result.issue) sheets.push({ error: "# Error on page " + (i2 + 1) + ": " + result.issue });
+        const result = await readPage(page, read, (attempt) => progress({ index: completed, total, attempt, page: i2 + 1 }));
+        if (result.encodingError) throw new Error(result.encodingError);
+        if (result.issue) sheets[i2] = { error: "# Error on page " + (i2 + 1) + ": " + result.issue };
         else {
-          images[i2] = await encode2(result.image);
+          images[i2] = result.image;
           grids[i2] = result.grid;
-          sheets.push(result.sheet);
+          sheets[i2] = result.sheet;
         }
       } catch (e) {
         const message = String(e.message || e).replace(/[\r\n]+/g, " ").slice(0, 220);
-        sheets.push({ error: "# Error processing page " + (i2 + 1) + ": " + message });
+        sheets[i2] = { error: "# Error processing page " + (i2 + 1) + ": " + message };
       } finally {
         page?.close();
       }
     }
+    await Promise.all(readers.map(async (read) => {
+      while (next < total) {
+        await scan(next++, read);
+        progress({ index: ++completed, total });
+      }
+    }));
     return { sheets, images, grids };
   } finally {
     doc?.destroy();
@@ -509,12 +531,101 @@ async function scanPdf(bytes, { wasmBinary: wasmBinary2, encode: encode2, progre
 }
 var LIMIT, SCALES;
 var init_scan = __esm({
-  async "js/scan.js"() {
+  "js/scan.js"() {
     init_pdf_render();
-    await init_engines();
-    await init_recognize();
+    init_recognize();
     LIMIT = 500 * 1024 * 1024;
     SCALES = [3, 2.5, 2.7, 3.3, 3.5, 4];
+  }
+});
+
+// js/readers.js
+var readers_exports = {};
+__export(readers_exports, {
+  createReaders: () => createReaders,
+  readRaster: () => readRaster
+});
+async function readRaster(raster) {
+  const result = recognize(raster);
+  if (result.issue) return result;
+  try {
+    const { data, width: width2, height: height2 } = result.image;
+    const canvas = new OffscreenCanvas(width2, height2);
+    canvas.getContext("2d").putImageData(new ImageData(data, width2, height2), 0, 0);
+    result.image = await canvas.convertToBlob({ type: "image/jpeg", quality: 0.94 });
+    return result;
+  } catch (error) {
+    return { encodingError: error.message || String(error) };
+  }
+}
+function readerCount(pages, bytes) {
+  const cores = navigator.hardwareConcurrency || 2;
+  const memory = navigator.deviceMemory || 4;
+  if (cores < 4 || memory < 4 || pages < 4) return 1;
+  const cap = memory < 8 || bytes > 256 * 1024 * 1024 ? 2 : 4;
+  return Math.min(cap, Math.floor(cores / 2), Math.floor(pages / 2));
+}
+function request(worker, message, transfer = []) {
+  let timer;
+  return new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error("Reader timed out.")), 6e4);
+    worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.result);
+    worker.onerror = (event) => {
+      event.preventDefault();
+      reject(new Error(event.message || "Reader unavailable."));
+    };
+    worker.onmessageerror = () => reject(new Error("Invalid reader response."));
+    worker.postMessage(message, transfer);
+  }).finally(() => {
+    clearTimeout(timer);
+    worker.onmessage = worker.onerror = worker.onmessageerror = null;
+  });
+}
+function createReaders(script, size) {
+  const workers = /* @__PURE__ */ new Set();
+  let local;
+  const prepare = () => local ??= initOpenCV(script);
+  const readLocal = (render) => readRaster(render());
+  function close() {
+    for (const worker of workers) worker.terminate();
+    workers.clear();
+  }
+  async function start() {
+    const worker = new Worker(childURL());
+    workers.add(worker);
+    await request(worker, { script });
+    return async (render) => {
+      if (workers.has(worker)) {
+        const raster = render();
+        try {
+          return await request(worker, { raster }, [raster.data.buffer]);
+        } catch {
+          worker.terminate();
+          workers.delete(worker);
+        }
+      }
+      await prepare();
+      return readLocal(render);
+    };
+  }
+  async function open(pages) {
+    const count = readerCount(pages, size);
+    if (count > 1) {
+      try {
+        return await Promise.all(Array.from({ length: count }, start));
+      } catch {
+        close();
+      }
+    }
+    await prepare();
+    return [readLocal];
+  }
+  return { open, close };
+}
+var init_readers = __esm({
+  "js/readers.js"() {
+    init_engines();
+    init_recognize();
   }
 });
 
@@ -1068,11 +1179,6 @@ function openArchive(bytes, fileName, companionText) {
 }
 
 // js/worker.js
-async function encode({ data, width: width2, height: height2 }) {
-  const canvas = new OffscreenCanvas(width2, height2);
-  canvas.getContext("2d").putImageData(new ImageData(data, width2, height2), 0, 0);
-  return canvas.convertToBlob({ type: "image/jpeg", quality: 0.94 });
-}
 async function run({ file, companion }) {
   if (/\.zip$/i.test(file.name)) {
     if (file.size > 1536 * 1024 * 1024 || companion?.size > 16 * 1024 * 1024)
@@ -1082,19 +1188,35 @@ async function run({ file, companion }) {
   if (!file.size || file.size > 500 * 1024 * 1024) throw new Error("Choose a non-empty PDF up to 500 MB.");
   if (typeof OffscreenCanvas === "undefined")
     throw new Error("Please open the app in a recent version of Chrome or Edge.");
-  const { wasmBinary: wasmBinary2 } = await init_engines().then(() => engines_exports);
-  const { scanPdf: scanPdf2 } = await init_scan().then(() => scan_exports);
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const result = await scanPdf2(bytes, {
-    wasmBinary: wasmBinary2,
-    encode,
-    progress: (progress) => self.postMessage({ progress })
-  });
-  return { ...result, name: stem(file.name) };
+  const [engines, { scanPdf: scanPdf2 }, { createReaders: createReaders2 }, buffer] = await Promise.all([
+    Promise.resolve().then(() => (init_engines(), engines_exports)).then((module) => module.loadEngines()),
+    Promise.resolve().then(() => (init_scan(), scan_exports)),
+    Promise.resolve().then(() => (init_readers(), readers_exports)),
+    file.arrayBuffer()
+  ]);
+  const readers = createReaders2(engines.openCV, file.size);
+  try {
+    const result = await scanPdf2(new Uint8Array(buffer), {
+      ...engines,
+      openReaders: readers.open,
+      progress: (progress) => self.postMessage({ progress })
+    });
+    return { ...result, name: stem(file.name) };
+  } finally {
+    readers.close();
+  }
 }
 self.onmessage = async (event) => {
   try {
-    self.postMessage({ result: await run(event.data) });
+    const { script, raster } = event.data;
+    if (script) {
+      const { initOpenCV: initOpenCV2 } = await Promise.resolve().then(() => (init_engines(), engines_exports));
+      await initOpenCV2(script);
+      self.postMessage({ ready: true });
+    } else if (raster) {
+      const { readRaster: readRaster2 } = await Promise.resolve().then(() => (init_readers(), readers_exports));
+      self.postMessage({ result: await readRaster2(raster) });
+    } else self.postMessage({ result: await run(event.data) });
   } catch (error) {
     self.postMessage({ error: error.message || String(error) });
   }
@@ -1815,10 +1937,10 @@ self.onmessage = async (event) => {
         if (job?.worker !== worker) return;
         if (data.error) return fail(data.error);
         if (data.progress) {
-          const { index, total, attempt } = data.progress;
+          const { index, total, attempt, page } = data.progress;
           $("progress").max = total;
           $("progress").value = index;
-          text("status", "Reading sheet " + (index + 1) + " of " + total + (attempt > 1 ? " · Alignment attempt " + attempt : ""));
+          text("status", index + " of " + total + " sheets processed" + (attempt > 1 ? " · Sheet " + page + " · Alignment attempt " + attempt : ""));
           watchdog();
         } else {
           stop();

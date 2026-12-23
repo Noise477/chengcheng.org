@@ -70,10 +70,14 @@ function adaptBindings(bytes) {
 const adapters = [craftInvokerFunction, methodCaller, adaptBindings].join('\n')
 const localWorker = await build({
   ...common, entryPoints:['js/worker.js'],format:'esm',
-  plugins:[{name:'local-opencv',setup(builder) {
+  plugins:[{name:'local-worker',setup(builder) {
     builder.onLoad({filter:/[\\/]engines\.js$/},async()=>{
       const source = await load('js/engines.js')
-      return {contents: replace(source,'importVerified(js, true)','importVerified(adaptBindings(js), true)'),loader:'js'}
+      return {contents: replace(source,'verifiedScript(js, true)','verifiedScript(adaptBindings(js), true)'),loader:'js'}
+    })
+    builder.onLoad({filter:/[\\/]readers\.js$/},async()=>{
+      const source = await load('js/readers.js')
+      return {contents: replace(source,"new Worker(self.location.href, { type: 'module' })","new Worker(childURL())"),loader:'js'}
     })
   }}]
 })
@@ -93,13 +97,18 @@ const localApp = await build({
   ...common, format:'iife', stdin:{contents:main,resolveDir:join(dir,'js'),sourcefile:'app.js'}
 })
 
-// Leave the generated code readable. Browser cleanup revokes this single
-// document-scoped worker URL when its page is unloaded.
+// File URLs have opaque origins. Create the child URL inside its parent worker.
 const file = `// SPDX-License-Identifier: MIT
 // Generated local-file entry. Edit the original JS modules, then rebuild.
 // The zip implementation is fflate (MIT). See licenses.txt.
 (() => {
   function runWorker() {
+    let url
+    function childURL() {
+      return url ??= URL.createObjectURL(new Blob(
+        ['(',runWorker.toString(),')()'], { type:'text/javascript' }
+      ))
+    }
     ${adapters}
     ${localWorker.outputFiles[0].text}
   }

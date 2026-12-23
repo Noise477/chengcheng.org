@@ -62,11 +62,11 @@ function start(file, companion, list = new Map()) {
       if (job?.worker !== worker) return
       if (data.error) return fail(data.error)
       if (data.progress) {
-        const { index, total, attempt } = data.progress
+        const { index, total, attempt, page } = data.progress
         $('progress').max = total
         $('progress').value = index
-        text('status', 'Reading sheet ' + (index+1) + ' of ' + total +
-          (attempt > 1 ? ' · Alignment attempt ' + attempt : ''))
+        text('status', index + ' of ' + total + ' sheets processed' +
+          (attempt > 1 ? ' · Sheet ' + page + ' · Alignment attempt ' + attempt : ''))
         watchdog()
       } else {
         stop()
